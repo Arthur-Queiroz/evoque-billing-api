@@ -656,7 +656,7 @@ public sealed class BillingWorkflowTests
             CancellationToken.None);
 
         var retriedItem = Assert.Single(retryBatch.Items);
-        Assert.Equal("Created", retriedItem.Status);
+        Assert.Equal("AlreadyExists", retriedItem.Status);
         Assert.Equal("pay_000001", retriedItem.AsaasPaymentId);
         Assert.Equal(1, asaasChargeGateway.CallCount);
     }

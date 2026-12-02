@@ -27,6 +27,24 @@ Só cria a competência. Nada vai ao Asaas.
 1. No Portal EVO, exportar a **lista completa de clientes ativos do CRM 2.0**.
    Um filtro aplicado na planilha não atrapalha: o leitor ignora linhas
    ocultas e processa todas.
+
+   **Formato de referência** (`ATHUALE 0211.xlsx`, 02/12/2026), nesta ordem:
+
+   | Coluna | Uso |
+   |---|---|
+   | **IdCliente** | **obrigatória.** Identidade da pessoa: compara importações, guarda o colaborador e busca a data de entrada no EVO. É o código interno do EVO, não o CPF. |
+   | **Nome** | **obrigatória** |
+   | IdContrato | recomendada; sem ela o contrato é identificado pelo nome |
+   | **Contrato** | **obrigatória**: decide quem é cobrável |
+   | Data do cadastro, Conversão, Vencimento do contrato atual, Cancelamento do contrato, Compra do contrato | não usadas |
+   | CPF (CIN) | não usada como identidade |
+   | **Profissão** | **obrigatória**: `EMPRESA - 00000000000000`, com o CNPJ no final |
+   | Valor do contrato | não usada nesta tela |
+
+   Em 02/12/2026, uma exportação sem `IdCliente` e `IdContrato`
+   (`ATHUALE 11.xlsx`) foi recusada com "A planilha deve conter as colunas Nome
+   e IdCliente para atualizar os colaboradores". Na exportação do CRM 2.0, as
+   colunas são escolhidas uma a uma: conferir as duas marcadas.
 2. **Colaboradores** → **Atualizar pelo EVO** (a tela se chama "Atualizar
    empresas e colaboradores"). Também se chega a ela por **Empresas** →
    **Adicionar em lote**.
@@ -35,7 +53,11 @@ Só cria a competência. Nada vai ao Asaas.
      cancelado. Dezenas de inativados numa empresa ativa indicam arquivo
      filtrado ou parcial — não confirmar.
    - **Novos e reativados:** quem pode sair com proporcional.
-   - **Conflitos:** mesma pessoa sob outro CNPJ; bloqueiam a importação.
+   - **Conflitos:** mesma pessoa sob outro CNPJ; **um único conflito bloqueia a
+     importação inteira**, inclusive entre empresas inativas. Hoje a tela não
+     troca a empresa de um colaborador: a correção é voltar a `Profissão` no EVO
+     e exportar de novo. Em 02/12/2026, dois colaboradores passaram de Rebracil
+     Indústria para Rebracil Serviços e um EVOPASS trocou de sindicato.
    - **Avisos "A linha não possui empresa e CNPJ no formato esperado":** a
      Profissão não termina com CNPJ. Para EVOPASS é esperado. Para contrato
      `EVOQUE CORPORATIVO - ...` é receita perdida: a pessoa não entra em prévia

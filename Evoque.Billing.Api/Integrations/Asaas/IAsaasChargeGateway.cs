@@ -17,6 +17,16 @@ public interface IAsaasChargeGateway
         AsaasEnvironment asaasEnvironment,
         string asaasPaymentId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Procura uma cobrança já criada com o mesmo `externalReference`. É leitura
+    /// pura e existe para que uma resposta perdida do Asaas — timeout depois de
+    /// a cobrança ter sido criada — não vire um segundo boleto no retry.
+    /// </summary>
+    Task<AsaasChargeCreation?> FindChargeByExternalReferenceAsync(
+        AsaasEnvironment asaasEnvironment,
+        string externalReference,
+        CancellationToken cancellationToken);
 }
 
 public sealed record AsaasChargeRequest(

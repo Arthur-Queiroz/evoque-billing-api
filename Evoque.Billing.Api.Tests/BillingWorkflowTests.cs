@@ -1,4 +1,4 @@
-using Evoque.Billing.Api.Domain;
+﻿using Evoque.Billing.Api.Domain;
 using Evoque.Billing.Api.Contracts;
 using Evoque.Billing.Api.Integrations.Asaas;
 using Evoque.Billing.Api.Repositories;
@@ -561,6 +561,152 @@ public sealed class BillingWorkflowTests
                 CancellationToken.None));
     }
 
+    /// <summary>
+    /// O Asaas criou a cobrança, mas a resposta se perdeu. Repetir não pode
+    /// emitir um segundo boleto real: a cobrança é achada pelo externalReference.
+    /// </summary>
+    [Fact]
+    public async Task CreateAsync_RecoversAProductionChargeTheAsaasAlreadyHas()
+    {
+        var asaasChargeGateway = new RecordingAsaasChargeGateway();
+        var services = CreateServices(asaasChargeGateway);
+        var billingPeriodReference = new BillingPeriodReference(2026, 8);
+        var billingDraftId = await CreateApprovedDraftAsync(services, billingPeriodReference);
+        asaasChargeGateway.ChargesInAsaas[$"billing-draft:{billingDraftId}:version:1:environment:production"] =
+            new AsaasChargeCreation("pay_perdido", "https://asaas.com/b/pdf/pay_perdido");
+
+        var result = await services.ChargeCreationService.CreateAsync(
+            billingDraftId,
+            new DateOnly(2026, 8, 10),
+            "maria",
+            "CONFIRMAR",
+            AsaasEnvironment.Production,
+            CancellationToken.None);
+
+        Assert.False(result.CreatedNow);
+        Assert.Equal("pay_perdido", result.AsaasPaymentId);
+        Assert.Equal(0, asaasChargeGateway.CallCount);
+
+        var secondResult = await services.ChargeCreationService.CreateAsync(
+            billingDraftId,
+            new DateOnly(2026, 8, 10),
+            "maria",
+            "CONFIRMAR",
+            AsaasEnvironment.Production,
+            CancellationToken.None);
+
+        Assert.Equal("pay_perdido", secondResult.AsaasPaymentId);
+        Assert.Equal(0, asaasChargeGateway.CallCount);
+    }
+
+    /// <summary>
+    /// No Sandbox, repetir a mesma prévia é o teste. Procurar a cobrança anterior
+    /// faria o segundo teste devolver o boleto do primeiro.
+    /// </summary>
+    [Fact]
+    public async Task CreateAsync_DoesNotLookUpExistingChargesInSandbox()
+    {
+        var asaasChargeGateway = new RecordingAsaasChargeGateway();
+        var services = CreateServices(asaasChargeGateway);
+        var billingDraftId = await CreateApprovedDraftAsync(services, new BillingPeriodReference(2026, 8));
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await services.ChargeCreationService.CreateAsync(
+                billingDraftId,
+                new DateOnly(2026, 8, 10),
+                "maria",
+                "CONFIRMAR",
+                AsaasEnvironment.Sandbox,
+                CancellationToken.None);
+        }
+
+        Assert.Equal(0, asaasChargeGateway.LookupCount);
+        Assert.Equal(2, asaasChargeGateway.CallCount);
+    }
+
+    /// <summary>
+    /// O timeout do HttpClient chega como TaskCanceledException. Ele precisa
+    /// virar falha do item — antes deixava o lote preso em Processing — e o
+    /// retry precisa reaproveitar a cobrança que o Asaas criou.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TurnsAnAsaasTimeoutIntoAFailedItemThatRetriesWithoutDuplicating()
+    {
+        var asaasChargeGateway = new RecordingAsaasChargeGateway { TimeOutAfterCreatingOnCall = 1 };
+        var services = CreateServices(asaasChargeGateway);
+        var billingDraftId = await CreateApprovedDraftAsync(services, new BillingPeriodReference(2026, 8));
+        var batchId = await CreateApprovedProductionBatchAsync(services, billingDraftId);
+
+        var executedBatch = await services.ChargeBatchService.ExecuteAsync(
+            batchId,
+            new ExecuteChargeBatchRequest("CONFIRMAR"),
+            "maria",
+            CancellationToken.None);
+
+        var failedItem = Assert.Single(executedBatch.Items);
+        Assert.Equal("Failed", failedItem.Status);
+        Assert.Contains("pode ter sido criada", failedItem.Error, StringComparison.Ordinal);
+        Assert.NotEqual("Processing", executedBatch.Status);
+
+        var retryBatch = await services.ChargeBatchService.RetryFailedAsync(
+            batchId,
+            new RetryFailedChargeBatchRequest("CONFIRMAR"),
+            "maria",
+            CancellationToken.None);
+
+        var retriedItem = Assert.Single(retryBatch.Items);
+        Assert.Equal("AlreadyExists", retriedItem.Status);
+        Assert.Equal("pay_000001", retriedItem.AsaasPaymentId);
+        Assert.Equal(1, asaasChargeGateway.CallCount);
+    }
+
+    /// <summary>
+    /// Depois de "Processing", fechar a aba não pode interromper o lote no meio.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_FinishesTheBatchEvenWhenTheRequestIsCancelled()
+    {
+        var services = CreateServices(new RecordingAsaasChargeGateway());
+        var billingDraftId = await CreateApprovedDraftAsync(services, new BillingPeriodReference(2026, 8));
+        var batchId = await CreateApprovedProductionBatchAsync(services, billingDraftId);
+        using var closedTab = new CancellationTokenSource();
+        await closedTab.CancelAsync();
+
+        var executedBatch = await services.ChargeBatchService.ExecuteAsync(
+            batchId,
+            new ExecuteChargeBatchRequest("CONFIRMAR"),
+            "maria",
+            closedTab.Token);
+
+        Assert.Equal("Completed", executedBatch.Status);
+        Assert.Equal("Created", Assert.Single(executedBatch.Items).Status);
+    }
+
+    private static async Task<Guid> CreateApprovedDraftAsync(
+        TestServices services,
+        BillingPeriodReference billingPeriodReference)
+    {
+        await services.BillingPeriodService.CreateAsync(billingPeriodReference, "maria", CancellationToken.None);
+        var billingDraft = await services.BillingDraftService.CreateAsync(
+            billingPeriodReference,
+            CreateDraftCommand("empresa-1", "Evoque Empresa Um"),
+            "maria",
+            CancellationToken.None);
+        await services.BillingDraftService.ApproveAsync(billingDraft.Id, "maria", CancellationToken.None);
+        return billingDraft.Id;
+    }
+
+    private static async Task<Guid> CreateApprovedProductionBatchAsync(TestServices services, Guid billingDraftId)
+    {
+        var preview = await services.ChargeBatchService.CreatePreviewAsync(
+            new CreateChargeBatchPreviewRequest(new DateOnly(2026, 8, 10), "Production", [billingDraftId]),
+            "maria",
+            CancellationToken.None);
+        await services.ChargeBatchService.ApproveAsync(preview.Id, "maria", CancellationToken.None);
+        return preview.Id;
+    }
+
     [Fact]
     public async Task RetryFailedAsync_CreatesOnlyTheItemsThatFailedInTheOriginalBatch()
     {
@@ -1024,6 +1170,17 @@ public sealed class BillingWorkflowTests
         /// </summary>
         public string? LastCustomerId { get; private set; }
 
+        /// <summary>Cobranças que o Asaas já tem, por externalReference.</summary>
+        public Dictionary<string, AsaasChargeCreation> ChargesInAsaas { get; } = [];
+
+        public int LookupCount { get; private set; }
+
+        /// <summary>
+        /// Simula o pior caso: o Asaas cria a cobrança, mas a resposta não chega
+        /// (timeout do HttpClient, que vem como TaskCanceledException).
+        /// </summary>
+        public int? TimeOutAfterCreatingOnCall { get; init; }
+
         public Task<AsaasChargeCreation> CreateChargeAsync(
             AsaasEnvironment asaasEnvironment,
             AsaasChargeRequest request,
@@ -1036,9 +1193,25 @@ public sealed class BillingWorkflowTests
                 throw new ExternalOperationNotAllowedException("Falha simulada do Asaas.");
             }
 
-            return Task.FromResult(new AsaasChargeCreation(
-                "pay_000123",
-                "https://sandbox.asaas.com/pdf/pay_000123"));
+            var charge = new AsaasChargeCreation(
+                $"pay_{CallCount:000000}",
+                $"https://sandbox.asaas.com/pdf/pay_{CallCount:000000}");
+            ChargesInAsaas[request.ExternalReference] = charge;
+            if (CallCount == TimeOutAfterCreatingOnCall)
+            {
+                throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout.");
+            }
+
+            return Task.FromResult(charge);
+        }
+
+        public Task<AsaasChargeCreation?> FindChargeByExternalReferenceAsync(
+            AsaasEnvironment asaasEnvironment,
+            string externalReference,
+            CancellationToken cancellationToken)
+        {
+            LookupCount++;
+            return Task.FromResult(ChargesInAsaas.GetValueOrDefault(externalReference));
         }
 
         public Task<AsaasChargeState> GetChargeAsync(

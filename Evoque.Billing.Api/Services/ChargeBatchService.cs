@@ -90,6 +90,11 @@ public sealed class ChargeBatchService(
         await EnsureBatchContainsNoCancelledDraftsAsync(chargeBatch, cancellationToken);
         chargeBatch.StartProcessing(DateTimeOffset.UtcNow);
         await chargeBatchRepository.UpdateAsync(chargeBatch, cancellationToken);
+
+        // Depois de "Processing", o lote vai até o fim mesmo que o navegador
+        // feche a aba. Parar no meio deixava o lote preso em Processing, sem
+        // retry, e com cobranças reais criadas para parte dos itens.
+        cancellationToken = CancellationToken.None;
         await auditLogRepository.AddAsync(
             AuditLog.Create(
                 "charge-batch.execution-started",
@@ -276,7 +281,7 @@ public sealed class ChargeBatchService(
                     chargeBatch.AsaasEnvironment,
                     cancellationToken);
             }
-            catch (Exception fiscalInvoiceException) when (fiscalInvoiceException is not OperationCanceledException)
+            catch (Exception fiscalInvoiceException) when (IsItemFailure(fiscalInvoiceException, cancellationToken))
             {
                 await auditLogRepository.AddAsync(
                     AuditLog.Create(
@@ -299,7 +304,7 @@ public sealed class ChargeBatchService(
                     $"Item da prévia concluído no lote {chargeBatch.Id}."),
                 cancellationToken);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (IsItemFailure(exception, cancellationToken))
         {
             var failureMessage = GetFailureMessage(exception);
             chargeBatchItem.MarkFailed(failureMessage, DateTimeOffset.UtcNow);
@@ -410,10 +415,25 @@ public sealed class ChargeBatchService(
             or ChargeBatchStatus.Processing;
     }
 
+    /// <summary>
+    /// Um cancelamento só interrompe o lote quando foi pedido. O timeout do
+    /// HttpClient também chega como OperationCanceledException; tratá-lo como
+    /// cancelamento deixava o lote preso em Processing.
+    /// </summary>
+    private static bool IsItemFailure(Exception exception, CancellationToken cancellationToken)
+    {
+        return exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
+    }
+
     private static string GetFailureMessage(Exception exception)
     {
-        return exception is DomainException
-            ? exception.Message
-            : "Não foi possível concluir a cobrança. Tente novamente ou consulte o suporte técnico.";
+        return exception switch
+        {
+            DomainException => exception.Message,
+            OperationCanceledException or HttpRequestException =>
+                "O Asaas não respondeu a tempo. A cobrança pode ter sido criada; "
+                + "repetir o item verifica antes de emitir outra.",
+            _ => "Não foi possível concluir a cobrança. Tente novamente ou consulte o suporte técnico.",
+        };
     }
 }

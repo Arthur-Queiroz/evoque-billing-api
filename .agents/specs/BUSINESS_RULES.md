@@ -201,5 +201,11 @@ consulta por IdCliente e caem no aviso com valor cheio.
 
 - Cada operação registra operador, data, ambiente e resultado.
 - Não criar duas cobranças para a mesma empresa, competência e versão aprovada.
+- Em Produção, antes de criar a cobrança, ela é procurada no Asaas pelo
+  `externalReference` (`billing-draft:{id}:version:{v}:environment:production`).
+  Se existir — resposta perdida num timeout, por exemplo —, é reaproveitada em
+  vez de criar outra. No Sandbox não se procura: repetir a prévia é o teste.
+- Depois de entrar em `Processing`, o lote vai até o fim mesmo que o navegador
+  feche a aba. Timeout do Asaas vira falha do item, repetível com segurança.
 - Erros do Asaas ficam no item do lote e podem ser repetidos somente pelo fluxo
   de retry controlado.

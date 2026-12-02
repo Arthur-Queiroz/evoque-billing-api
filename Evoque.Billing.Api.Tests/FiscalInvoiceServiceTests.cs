@@ -771,6 +771,14 @@ public sealed class FiscalInvoiceServiceTests
                 "https://www.asaas.com/pdf/pay_7h844wckdkflengp"));
         }
 
+        public Task<AsaasChargeCreation?> FindChargeByExternalReferenceAsync(
+            AsaasEnvironment asaasEnvironment,
+            string externalReference,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult<AsaasChargeCreation?>(null);
+        }
+
         public Task<AsaasChargeState> GetChargeAsync(
             AsaasEnvironment asaasEnvironment,
             string asaasPaymentId,

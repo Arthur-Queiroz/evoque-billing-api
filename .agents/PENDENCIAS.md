@@ -1,6 +1,6 @@
 # Pendências do Evoque Cobranças
 
-Atualizado em 18/09/2026.
+Atualizado em 02/12/2026, na auditoria antes do primeiro faturamento em produção.
 
 Este documento reúne o que foi levantado na reunião de apresentação e na
 auditoria do software feita antes dela. Cada item traz a evidência que o
@@ -14,7 +14,11 @@ código, ficam no fim.
 
 ## 1. Defeitos
 
-### 1.1 A prévia guarda o cliente Asaas do ambiente errado
+### 1.1 A prévia guarda o cliente Asaas do ambiente errado — resolvido
+
+**Resolvido.** `ChargeCreationService` resolve o cliente pelo catálogo, no
+ambiente do lote (`company.AsaasCustomerIdFor`), e não usa mais o que a prévia
+guardou. O histórico abaixo fica como registro.
 
 **Gravidade: alta. Impede faturamento real a partir de prévia importada.**
 
@@ -43,7 +47,10 @@ no momento da execução.
 Como efeito colateral, isso remove a necessidade de escolher o cliente Asaas
 durante a importação, e com ela a regra de uma empresa por planilha.
 
-### 1.2 Não existe como cancelar uma prévia criada por engano
+### 1.2 Não existe como cancelar uma prévia criada por engano — resolvido
+
+**Resolvido** (PR #23): cancelar prévia sem cobrança, com motivo e auditoria. O
+PR #24 acrescentou substituir a prévia depois de um teste Sandbox.
 
 **Gravidade: média. Um erro de importação bloqueia a competência.**
 
@@ -60,6 +67,41 @@ histórico. Uma prévia que nunca virou cobrança não tem histórico a preserva
 **Correção proposta:** cancelar uma prévia que ainda não gerou cobrança,
 preservando o registro de que ela existiu e quem cancelou. Uma prévia com
 `AsaasPaymentId` preenchido nunca pode ser cancelada.
+
+### 1.3 Timeout do Asaas podia emitir boleto em dobro — resolvido
+
+**Encontrado e corrigido em 02/12/2026, na auditoria antes da produção.**
+
+Três falhas se somavam:
+
+- o `POST /payments` não verificava se a cobrança já existia. Se o Asaas a
+  criasse e a resposta se perdesse, o retry emitia um segundo boleto real;
+- o timeout do `HttpClient` chega como `TaskCanceledException`, que o `catch`
+  do item excluía. O lote ficava preso em `Processing`, sem retry;
+- a execução usava o token da requisição: fechar a aba parava o lote no meio.
+
+Agora, em Produção, a cobrança é procurada pelo `externalReference` (que é
+determinístico por prévia e versão) antes do `POST` e reaproveitada se existir;
+o timeout vira falha do item, com mensagem dizendo que a cobrança pode ter sido
+criada; e o lote vai até o fim depois de entrar em `Processing`. No Sandbox a
+busca não é feita, porque repetir a mesma prévia é o próprio teste.
+
+### 1.4 A competência só é aprovada com todas as prévias resolvidas
+
+**Encontrado em 02/12/2026. Gravidade: média — atrito operacional, não defeito.**
+
+`MarkBillingPeriodApprovedWhenReadyAsync` só aprova a competência quando todas
+as prévias estão aprovadas, cobradas, canceladas ou substituídas, e a execução
+de um lote exige a competência aprovada. A geração pelo catálogo cria prévias
+para os quatro dias de fechamento de uma vez. Para faturar o dia 02, é preciso
+aprovar ou cancelar também as prévias dos dias 18, 20 e 25, que ainda vão mudar
+até lá.
+
+**Contorno atual:** aprovar as do dia que fecha e cancelar as demais; perto de
+cada fechamento, gerar de novo (voltam como versão seguinte).
+
+**Correção proposta:** gerar prévias por dia de fechamento e exigir aprovação
+das prévias do lote, não da competência inteira.
 
 ---
 
@@ -396,7 +438,10 @@ Isso é anterior ao software — nenhuma das 265 notas da conta passou por ele,
 confirmado pelo `externalReference` vazio em todas. Mas é passivo fiscal a
 resolver, e a tela de Notas fiscais foi feita para que não volte a acontecer.
 
-### 5.4 Empresas com contrato corporativo fora do catálogo
+### 5.4 Empresas com contrato corporativo fora do catálogo — resolvido em parte
+
+Em 11/2026, Asilo São Vicente de Paulo está cadastrada e faturando (dia 20), e
+a Plastfer está no catálogo como inativa. As linhas sem CNPJ seguem em 5.8.
 
 A exportação de 15/09/2026 mostrou empresas com contrato corporativo que não
 estão cadastradas, entre elas **Plastfer Gerenciamento Ambiental** e **Asilo São
@@ -418,7 +463,9 @@ Ligar **Always Use HTTPS** no painel da Cloudflare. O cookie de sessão é sempr
 conseguir entrar. O redirecionamento na borda evita esse sintoma sem reduzir a
 proteção do cookie.
 
-### 5.7 Plastpel e Ciasul sem dia de fechamento
+### 5.7 Plastpel e Ciasul sem dia de fechamento — resolvido
+
+As duas estão no dia 25 e entraram no lote de 11/2026.
 
 As duas empresas têm valor por colaborador configurado, mas continuam sem dia
 de fechamento. Por isso, as prévias podem ser geradas, mas não entram em lote
@@ -426,26 +473,57 @@ agendado. Juntas representam 15 colaboradores e R$ 898,50 por mês.
 
 ### 5.8 Colaboradores sem CNPJ no EVO
 
-Há 14 colaboradores corporativos sem CNPJ utilizável: treze com a coluna
+**Atualização de 24/11/2026:** a exportação de 18/11 tem 15 colaboradores
+corporativos ativos sem CNPJ na `Profissão` (11 em COBRANÇA INTERMEDIADA, 4 em
+FOLHA DE PAGAMENTO). Um deles, 406600, era da ALGT e foi inativado por isso. A
+lista foi preparada para a Evoque (`colaboradores-sem-cnpj.xlsx`, fora do
+repositório, por conter nomes).
+
+Leitura original: havia 14 colaboradores corporativos sem CNPJ utilizável: treze com a coluna
 `Profissão` vazia e um com CNPJ truncado na NEW LIMP. Representam cerca de
 R$ 1.100,00 por mês sem empresa a faturar. A correção deve ser feita no EVO,
 não por inferência no Evoque.
 
-### 5.9 Confirmar o uso operacional do dia 18
+### 5.9 Confirmar o uso operacional do dia 18 — resolvido
+
+O dia 18 está em uso: Farmava, Bio, Fito e as duas Dermo Pharmacos.
 
 As regras e o software aceitam fechamentos nos dias `02`, `18`, `20` e `25`,
 mas o controle operacional atual só usa `02`, `20` e `25`. Confirmar se o dia
 `18` deve permanecer como ciclo disponível ou ser removido da operação.
 
+### 5.10 Nenhuma empresa tem cliente Asaas de Produção vinculado
+
+**Encontrado em 02/12/2026.** Das 35 empresas ativas, 26 têm cliente Sandbox e
+**nenhuma** tem cliente de Produção. Sem o vínculo, cada item de um lote de
+Produção falha com "não tem cliente Asaas sincronizado no ambiente Production".
+A sincronização de Produção é só leitura (procura o cliente pelo CNPJ) e
+provavelmente nunca funcionou porque `Asaas__Production__ApiKey` chegava à API
+entre aspas até 24/11/2026. Sincronizar cada empresa antes do seu primeiro lote.
+
+### 5.11 Criação de cobrança em Produção desligada no manifesto
+
+`Asaas__Production__AllowChargeCreation` é `"false"` em
+`/etc/vps-infra/apps/evoque.yaml`. Ligar exige editar o manifesto na VPS e
+reexecutar `deployctl release evoque api <digest atual>`.
+
+### 5.12 Recuper sem valor por colaborador
+
+A Recuper (dia 02) tem 4 colaboradores corporativos e nenhum valor por
+colaborador: fica fora de toda prévia até o valor ser cadastrado.
+
 ---
 
 ## Prioridade sugerida
 
-1. **1.1** — impede faturar em produção a partir de prévia importada.
-2. **5.1** — destrava a emissão de nota fiscal, que já está pronta.
-3. **2.1** — auditoria, levantada na reunião.
-4. **3.2** — elimina a conversão manual de planilha todo mês.
-5. **1.2** — cancelar prévia, que hoje só se resolve no banco.
-6. **2.4** — endereço do tomador, que faz a emissão falhar em produção sem aviso.
-7. **2.3** — completar a simulação, preenchendo o endereço do cliente espelho.
-8. **2.2** — e-mail pela Azure, bloqueado por credencial.
+Revista em 02/12/2026. 1.1, 1.2 e 1.3 estão resolvidos.
+
+1. **5.10, 5.11 e 5.12** — sem eles nenhum boleto de produção sai.
+2. **1.4** — aprovar por dia de fechamento, não pela competência inteira.
+3. **5.1** — destrava a emissão de nota fiscal, que já está pronta.
+4. **5.8** — receita perdida por colaborador sem CNPJ; correção no EVO.
+5. **2.1** — auditoria, levantada na reunião.
+6. **3.2** — elimina a conversão manual de planilha todo mês.
+7. **2.4** — endereço do tomador, que faz a emissão falhar em produção sem aviso.
+8. **2.3** — completar a simulação, preenchendo o endereço do cliente espelho.
+9. **2.2** — e-mail pela Azure, bloqueado por credencial.

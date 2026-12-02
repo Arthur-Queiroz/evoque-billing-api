@@ -313,6 +313,14 @@ public sealed class ChargePaymentSynchronizationServiceTests
             throw new NotSupportedException("Não usado por este serviço de sincronização.");
         }
 
+        public Task<AsaasChargeCreation?> FindChargeByExternalReferenceAsync(
+            AsaasEnvironment asaasEnvironment,
+            string externalReference,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult<AsaasChargeCreation?>(null);
+        }
+
         public Task<AsaasChargeState> GetChargeAsync(
             AsaasEnvironment asaasEnvironment,
             string asaasPaymentId,

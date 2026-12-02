@@ -83,7 +83,53 @@ public sealed class AsaasChargeGateway(
             DateOnly.TryParse(responseData.PaymentDate, out var paymentDate) ? paymentDate : null);
     }
 
+    public async Task<AsaasChargeCreation?> FindChargeByExternalReferenceAsync(
+        AsaasEnvironment asaasEnvironment,
+        string externalReference,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(externalReference))
+        {
+            throw new ValidationException("A referência externa é obrigatória para procurar a cobrança.");
+        }
+
+        var connectionOptions = asaasOptions.Value.GetConnection(asaasEnvironment);
+        AsaasOperationPolicy.ValidateReadOperation(hostEnvironment, asaasEnvironment, connectionOptions);
+        AsaasOperationPolicy.ConfigureHttpClient(httpClient, connectionOptions);
+
+        using var response = await httpClient.GetAsync(
+            $"payments?externalReference={Uri.EscapeDataString(externalReference)}&limit=10",
+            cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var failureReason = await AsaasErrorMessage.ReadAsync(response, cancellationToken);
+            throw new ExternalOperationNotAllowedException(
+                $"Não foi possível verificar se a cobrança já existe no Asaas: {failureReason}");
+        }
+
+        var responseData = await response.Content.ReadFromJsonAsync<AsaasPaymentListResponse>(
+            cancellationToken: cancellationToken)
+            ?? throw new ExternalOperationNotAllowedException(
+                "O Asaas retornou uma resposta inválida ao procurar a cobrança.");
+
+        var existingPayment = (responseData.Data ?? [])
+            .Where(payment => payment.Deleted != true && !string.IsNullOrWhiteSpace(payment.Id))
+            .Where(payment => string.Equals(payment.ExternalReference, externalReference, StringComparison.Ordinal))
+            .FirstOrDefault();
+        return existingPayment is null
+            ? null
+            : new AsaasChargeCreation(existingPayment.Id!, existingPayment.BankSlipUrl);
+    }
+
     private sealed record AsaasPaymentResponse(string? Id, string? BankSlipUrl);
+
+    private sealed record AsaasPaymentListResponse(IReadOnlyCollection<AsaasListedPaymentResponse>? Data);
+
+    private sealed record AsaasListedPaymentResponse(
+        string? Id,
+        string? BankSlipUrl,
+        string? ExternalReference,
+        bool? Deleted);
 
     private sealed record AsaasPaymentStateResponse(string? Id, string? Status, string? PaymentDate);
 }

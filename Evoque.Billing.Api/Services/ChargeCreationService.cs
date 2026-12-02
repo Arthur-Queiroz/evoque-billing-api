@@ -77,6 +77,40 @@ public sealed class ChargeCreationService(
             throw new ConflictException("A competência precisa estar aprovada antes de criar cobranças.");
         }
 
+        var externalReference =
+            $"billing-draft:{billingDraft.Id}:version:{billingDraft.Version}:environment:{asaasEnvironment.ToString().ToLowerInvariant()}";
+
+        // Em Produção, uma cobrança pode existir no Asaas sem que a prévia saiba:
+        // o POST deu timeout depois de o Asaas criá-la, ou a gravação local caiu
+        // logo em seguida. Repetir o POST nesse caso emite um segundo boleto real.
+        // O externalReference é determinístico por prévia e versão, então basta
+        // procurá-lo antes. No Sandbox, repetir a mesma prévia é o teste, e a
+        // busca reaproveitaria o boleto anterior; por isso ela é só de Produção.
+        if (asaasEnvironment == AsaasEnvironment.Production)
+        {
+            var existingCharge = await asaasChargeGateway.FindChargeByExternalReferenceAsync(
+                asaasEnvironment,
+                externalReference,
+                cancellationToken);
+            if (existingCharge is not null)
+            {
+                var recoveredAt = DateTimeOffset.UtcNow;
+                billingDraft.MarkChargeCreated(existingCharge.PaymentId, existingCharge.BankSlipUrl, recoveredAt);
+                await billingDraftRepository.UpdateAsync(billingDraft, cancellationToken);
+                await auditLogRepository.AddAsync(
+                    AuditLog.Create(
+                        "asaas-charge.recovered",
+                        operatorId,
+                        recoveredAt,
+                        billingPeriod.Id,
+                        billingDraft.Id,
+                        $"Cobrança Asaas {existingCharge.PaymentId} já existia para {externalReference}; "
+                        + "reaproveitada em vez de criar outra."),
+                    cancellationToken);
+                return new ChargeCreationResult(existingCharge.PaymentId, existingCharge.BankSlipUrl, false);
+            }
+        }
+
         var emailDeliveryReadiness = await asaasCustomerNotificationGateway.GetEmailDeliveryReadinessAsync(
             asaasEnvironment,
             asaasCustomerId,
@@ -99,7 +133,7 @@ public sealed class ChargeCreationService(
                 billingDraft.TotalAmount,
                 dueDate,
                 $"Faturamento Evoque {billingPeriod.Reference} - {billingDraft.CompanyName}",
-                $"billing-draft:{billingDraft.Id}:version:{billingDraft.Version}:environment:{asaasEnvironment.ToString().ToLowerInvariant()}"),
+                externalReference),
             cancellationToken);
 
         var updatedAt = DateTimeOffset.UtcNow;

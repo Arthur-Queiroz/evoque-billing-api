@@ -737,7 +737,7 @@ public sealed class CompanyCatalogServiceTests
     }
 
     [Fact]
-    public async Task SynchronizeAsync_BlocksCompanyConflictForTheSameEvoMemberId()
+    public async Task SynchronizeAsync_KeepsAConflictingMemberWhereItWasAndImportsTheRest()
     {
         var catalog = CreateCatalog();
         await catalog.Service.CreateAsync(
@@ -761,20 +761,31 @@ public sealed class CompanyCatalogServiceTests
             CancellationToken.None);
         Assert.Equal(1, preview.MemberComparison.ConflictMemberCount);
 
-        conflictingFile = CreateEvoExportWithIds(
-            ["30001", "Pessoa Um", "40001", "Plano", $"Web Prado - {WebPradoTaxId}", ""]);
-        await Assert.ThrowsAsync<ConflictException>(() => catalog.ImportService.SynchronizeAsync(
-            conflictingFile,
+        var conflict = Assert.Single(preview.MemberComparison.Conflicts);
+        Assert.Equal(30001, conflict.EvoMemberId);
+        Assert.Equal(OpenSportsTaxId, conflict.CurrentCompanyTaxId);
+        Assert.Equal([WebPradoTaxId], conflict.SpreadsheetCompanyTaxIds);
+
+        var result = await catalog.ImportService.SynchronizeAsync(
+            CreateEvoExportWithIds(
+                ["30001", "Pessoa Um", "40001", "Plano", $"Web Prado - {WebPradoTaxId}", ""],
+                ["30002", "Pessoa Dois", "40001", "Plano", $"Web Prado - {WebPradoTaxId}", ""]),
             OperatorId,
             completeSnapshotConfirmed: true,
-            CancellationToken.None));
-        // O vínculo original permanece: o conflito bloqueia a importação inteira
-        // em vez de mover a pessoa de empresa.
+            CancellationToken.None);
+
+        // O conflito não trava os demais: a pessoa nova entra.
+        Assert.Equal(1, result.MemberComparison.NewMemberCount);
+        Assert.Equal(1, result.MemberComparison.ConflictMemberCount);
+        Assert.Equal(0, result.MemberComparison.DepartedMemberCount);
+        // A pessoa em conflito fica onde estava, ativa: nem movida, nem inativada.
+        var keptMember = Assert.Single(await catalog.Service.ListMembersAsync(OpenSportsTaxId, CancellationToken.None));
+        Assert.Equal(30001, keptMember.EvoMemberId);
+        Assert.True(keptMember.IsActive);
         Assert.Equal(
-            30001,
-            Assert.Single(await catalog.Service.ListMembersAsync(OpenSportsTaxId, CancellationToken.None))
+            30002,
+            Assert.Single(await catalog.Service.ListMembersAsync(WebPradoTaxId, CancellationToken.None))
                 .EvoMemberId);
-        Assert.Empty(await catalog.Service.ListMembersAsync(WebPradoTaxId, CancellationToken.None));
     }
 
     [Fact]

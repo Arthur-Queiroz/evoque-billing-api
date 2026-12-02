@@ -132,7 +132,7 @@ public sealed class CorporateMemberService(
         var newMemberCount = 0;
         var retainedMemberCount = 0;
         var reactivatedMemberCount = 0;
-        var conflictMemberCount = 0;
+        var conflicts = new List<CorporateMemberConflictResponse>();
         var unregisteredCompanyMemberCount = 0;
 
         foreach (var observationsByMember in allObservations.GroupBy(
@@ -144,7 +144,12 @@ public sealed class CorporateMemberService(
                 .ToArray();
             if (distinctCompanyTaxIds.Length != 1)
             {
-                conflictMemberCount++;
+                existingMembersById.TryGetValue(observationsByMember.Key, out var memberWithManyCompanies);
+                conflicts.Add(new CorporateMemberConflictResponse(
+                    observationsByMember.Key,
+                    observationsByMember.First().Member.MemberName,
+                    memberWithManyCompanies?.CompanyTaxId,
+                    distinctCompanyTaxIds));
                 continue;
             }
 
@@ -167,7 +172,11 @@ public sealed class CorporateMemberService(
                     observation.CompanyTaxId,
                     StringComparison.Ordinal))
             {
-                conflictMemberCount++;
+                conflicts.Add(new CorporateMemberConflictResponse(
+                    observation.Member.EvoMemberId,
+                    observation.Member.MemberName,
+                    existingMember.CompanyTaxId,
+                    [observation.CompanyTaxId]));
                 continue;
             }
 
@@ -196,8 +205,9 @@ public sealed class CorporateMemberService(
                 retainedMemberCount,
                 departedMemberIds.Length,
                 reactivatedMemberCount,
-                conflictMemberCount,
-                unregisteredCompanyMemberCount),
+                conflicts.Count,
+                unregisteredCompanyMemberCount,
+                conflicts.OrderBy(conflict => conflict.MemberName, StringComparer.OrdinalIgnoreCase).ToArray()),
             validObservations,
             departedMemberIds);
     }

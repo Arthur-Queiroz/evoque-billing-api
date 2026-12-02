@@ -68,15 +68,11 @@ public sealed class CompanyCatalogImportService(
         var existingTaxIds = existingCompanies
             .Select(company => company.TaxId)
             .ToHashSet(StringComparer.Ordinal);
-        var previewMemberComparison = await corporateMemberService.CompareAsync(
-            importedCatalog,
-            cancellationToken);
-        if (previewMemberComparison.ConflictMemberCount > 0)
-        {
-            throw new ConflictException(
-                $"A planilha possui {previewMemberComparison.ConflictMemberCount} colaborador(es) "
-                + "com divergência de empresa. Nenhum vínculo foi alterado.");
-        }
+        // Um conflito de empresa já bloqueou a importação inteira: dois
+        // colaboradores trocados de Rebracil Indústria para Rebracil Serviços no
+        // EVO impediam a entrada de todos os outros. A comparação deixa a pessoa
+        // em conflito como estava — nem movida, nem inativada — e a lista dela
+        // vai na resposta para a correção no EVO.
 
         var registeredCompanyCount = importedCatalog.Companies
             .Count(discoveredCompany => existingTaxIds.Contains(discoveredCompany.TaxId));

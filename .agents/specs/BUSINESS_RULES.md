@@ -83,8 +83,11 @@ seguem as mesmas etapas de revisão, aprovação e idempotência.
 - Um colaborador ativo ausente da exportação completa é inativado, nunca
   excluído. Se reaparecer na mesma empresa, é reativado.
 - Mudança automática de empresa não faz parte do fluxo. Se o mesmo `IdCliente`
-  aparecer sob outro CNPJ, a importação é bloqueada como conflito e nenhum
-  vínculo é alterado.
+  aparecer sob outro CNPJ, a pessoa fica na empresa em que já estava — não é
+  movida nem inativada — e aparece na lista de conflitos da importação para a
+  correção no EVO. O conflito não bloqueia as demais pessoas: até 02/12/2026
+  bloqueava, e dois colaboradores trocados entre as duas Rebracil impediam a
+  atualização de toda a base no dia de um faturamento.
 - A prévia deve informar novos, mantidos, inativados, reativados e conflitos
   antes da confirmação.
 

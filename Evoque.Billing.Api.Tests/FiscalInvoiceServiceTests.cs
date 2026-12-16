@@ -340,6 +340,78 @@ public sealed class FiscalInvoiceServiceTests
         Assert.Equal("https://asaas/pdf", fiscalInvoice.PdfUrl);
     }
 
+    /// <summary>
+    /// Pendência 4.0: uma falha ao consultar uma nota abortava a sincronização
+    /// inteira, e as notas seguintes nunca eram verificadas. Agora a falha fica
+    /// na auditoria daquela nota e o laço segue. A primeira consulta falha de
+    /// propósito, seja qual for a ordem em que o repositório devolve as notas.
+    /// </summary>
+    [Fact]
+    public async Task SynchronizeAsync_KeepsQueryingTheOtherInvoicesWhenOneQueryFails()
+    {
+        var invoiceGateway = new RecordingAsaasInvoiceGateway(
+            failFirstGetWith: new HttpRequestException("Asaas indisponível."));
+        var context = await CreateApprovedDraftAsync(invoiceGateway: invoiceGateway);
+        await ExecuteProductionBatchAsync(context);
+        var secondInvoice = new FiscalInvoice(
+            Guid.NewGuid(),
+            context.BillingPeriodId,
+            1,
+            AsaasEnvironment.Production,
+            "pay_segunda",
+            59.90m,
+            new DateOnly(2026, 8, 1),
+            false,
+            "Plano corporativo",
+            DateTimeOffset.UtcNow);
+        secondInvoice.MarkScheduled("inv_segunda", DateTimeOffset.UtcNow);
+        await context.FiscalInvoiceRepository.AddAsync(secondInvoice, CancellationToken.None);
+
+        var fiscalInvoices = await context.FiscalInvoiceService.SynchronizeAsync(
+            new BillingPeriodReference(2026, 8),
+            OperatorId,
+            CancellationToken.None);
+
+        Assert.Equal(2, invoiceGateway.GetCallCount);
+        var failedInvoiceId = invoiceGateway.QueriedInvoiceIds[0];
+        var succeededInvoiceId = invoiceGateway.QueriedInvoiceIds[1];
+        var failedInvoice = fiscalInvoices.Single(invoice => invoice.AsaasInvoiceId == failedInvoiceId);
+        var succeededInvoice = fiscalInvoices.Single(invoice => invoice.AsaasInvoiceId == succeededInvoiceId);
+        Assert.Equal("Scheduled", failedInvoice.Status);
+        Assert.Equal("Authorized", succeededInvoice.Status);
+        var failedInvoiceAuditLogs = await context.AuditLogRepository.ListByBillingDraftIdAsync(
+            failedInvoice.BillingDraftId,
+            CancellationToken.None);
+        Assert.Contains(
+            failedInvoiceAuditLogs,
+            auditLog => auditLog.Action == "fiscal-invoice.query-failed"
+                && auditLog.Details.Contains("Asaas indisponível.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// O timeout do HttpClient chega como TaskCanceledException sem que quem
+    /// chamou tenha cancelado; ele é falha daquela nota, não fim da sincronização.
+    /// </summary>
+    [Fact]
+    public async Task SynchronizeAsync_TreatsAnHttpTimeoutAsAFailureOfThatInvoice()
+    {
+        var invoiceGateway = new RecordingAsaasInvoiceGateway(
+            failFirstGetWith: new TaskCanceledException("Tempo esgotado."));
+        var context = await CreateApprovedDraftAsync(invoiceGateway: invoiceGateway);
+        await ExecuteProductionBatchAsync(context);
+
+        var fiscalInvoices = await context.FiscalInvoiceService.SynchronizeAsync(
+            new BillingPeriodReference(2026, 8),
+            OperatorId,
+            CancellationToken.None);
+
+        Assert.Equal("Scheduled", Assert.Single(fiscalInvoices).Status);
+        var auditLogs = await context.AuditLogRepository.ListByBillingDraftIdAsync(
+            context.BillingDraftId,
+            CancellationToken.None);
+        Assert.Contains(auditLogs, auditLog => auditLog.Action == "fiscal-invoice.query-failed");
+    }
+
     [Fact]
     public async Task ReissueAsync_RequiresTheConfirmationPhrase()
     {
@@ -623,8 +695,10 @@ public sealed class FiscalInvoiceServiceTests
 
     private sealed class RecordingAsaasInvoiceGateway(
         string? scheduleFailureMessage = null,
-        string statusOnGet = "AUTHORIZED") : IAsaasInvoiceGateway
+        string statusOnGet = "AUTHORIZED",
+        Exception? failFirstGetWith = null) : IAsaasInvoiceGateway
     {
+        private Exception? pendingGetFailure = failFirstGetWith;
         private readonly List<AsaasInvoiceRequest> scheduledRequests = [];
         private readonly List<AsaasEnvironment> scheduledEnvironments = [];
         private readonly List<string> queriedInvoiceIds = [];
@@ -674,6 +748,13 @@ public sealed class FiscalInvoiceServiceTests
         {
             GetCallCount++;
             queriedInvoiceIds.Add(asaasInvoiceId);
+            if (pendingGetFailure is not null)
+            {
+                var failure = pendingGetFailure;
+                pendingGetFailure = null;
+                throw failure;
+            }
+
             return Task.FromResult(new AsaasInvoiceState(asaasInvoiceId, statusOnGet, null, pdfUrlOnGet, xmlUrlOnGet));
         }
     }

@@ -361,7 +361,12 @@ entrar por SSH. Uma mudança que não compra nada hoje não vale subir sem teste
 Quem for aplicar, valide antes com
 `docker run --rm -v ./infra/nginx/evoque.conf:/etc/nginx/conf.d/default.conf:ro nginx:1.27-alpine nginx -t`.
 
-### 4.0 Uma falha numa nota interrompe a sincronização das demais
+### 4.0 Uma falha numa nota interrompe a sincronização das demais — resolvido
+
+**Resolvido em 16/12/2026.** Cada consulta ao Asaas fica num `try/catch`: a
+falha vai para a auditoria da nota (`fiscal-invoice.query-failed`) e o laço
+segue. O timeout do `HttpClient` conta como falha da nota; só o cancelamento de
+quem chamou interrompe. O histórico abaixo fica como registro.
 
 **Encontrado em 17/09/2026, na revisão final do histórico de emissões.**
 

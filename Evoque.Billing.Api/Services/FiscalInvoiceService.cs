@@ -114,10 +114,31 @@ public sealed class FiscalInvoiceService(
                 continue;
             }
 
-            var invoiceState = await asaasInvoiceGateway.GetInvoiceAsync(
-                fiscalInvoice.AsaasEnvironment,
-                fiscalInvoice.AsaasInvoiceId,
-                cancellationToken);
+            AsaasInvoiceState invoiceState;
+            try
+            {
+                invoiceState = await asaasInvoiceGateway.GetInvoiceAsync(
+                    fiscalInvoice.AsaasEnvironment,
+                    fiscalInvoice.AsaasInvoiceId,
+                    cancellationToken);
+            }
+            catch (Exception exception) when (
+                exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // Como em ChargePaymentSynchronizationService: uma falha numa nota
+                // não apaga o que já sabemos dela nem impede a consulta das demais.
+                // O timeout do HttpClient chega como TaskCanceledException sem que
+                // a requisição tenha sido cancelada, e também conta como falha da
+                // nota; só o cancelamento de quem chamou interrompe o laço.
+                await RegisterAuditAsync(
+                    "fiscal-invoice.query-failed",
+                    operatorId,
+                    fiscalInvoice.BillingPeriodId,
+                    fiscalInvoice.BillingDraftId,
+                    $"Não foi possível consultar a nota fiscal {fiscalInvoice.AsaasInvoiceId}: {exception.Message}",
+                    cancellationToken);
+                continue;
+            }
 
             var previousStatus = fiscalInvoice.Status;
             var hadDocuments = fiscalInvoice.HasDocuments;

@@ -200,7 +200,13 @@ publicados, a connection string e o endereço remetente autorizado.
 
 Enquanto não chegarem, a flag fica desligada e o sistema se comporta como hoje.
 
-### 2.3 Simular nota fiscal fora da produção
+### 2.3 Simular nota fiscal fora da produção — resolvido
+
+**Resolvido em 16/12/2026.** O espelho Sandbox já nascia com o endereço do
+catálogo; agora, ao sincronizar um espelho que existe sem endereço, o endereço
+do catálogo é completado no Asaas Sandbox (`company.asaas-sandbox-address-filled`).
+Basta sincronizar de novo cada empresa no Sandbox. O histórico abaixo fica como
+registro.
 
 **Levantado na reunião de 15/09/2026. Comprovado possível no mesmo dia.**
 
@@ -237,7 +243,13 @@ real.
 A terceira exige código: a criação do cliente espelho deveria preencher o
 endereço a partir do catálogo, que já o recebe da BrasilAPI.
 
-### 2.4 Endereço do tomador não é verificado antes de emitir
+### 2.4 Endereço do tomador não é verificado antes de emitir — resolvido
+
+**Resolvido em 16/12/2026.** `GET /api/companies/asaas/production-invoice-address-check`
+consulta, somente leitura, o cliente de Produção de cada empresa ativa e diz o
+que falta (logradouro, número, bairro, CEP) para a NFS-e. A tela de empresas
+tem o botão que roda a conferência. Completar o cadastro continua sendo feito no
+painel do Asaas. O histórico abaixo fica como registro.
 
 **Descoberto ao simular, em 15/09/2026. Afeta produção.**
 

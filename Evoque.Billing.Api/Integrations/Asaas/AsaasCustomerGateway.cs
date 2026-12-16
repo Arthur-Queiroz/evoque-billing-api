@@ -48,12 +48,7 @@ public sealed class AsaasCustomerGateway(
                 "O Asaas retornou uma resposta inválida ao consultar clientes.");
 
         return new AsaasCustomerPage(
-            responseData.Data.Select(customer => new AsaasCustomer(
-                customer.Id,
-                customer.Name,
-                customer.CpfCnpj,
-                customer.Email,
-                customer.AdditionalEmails)).ToArray(),
+            responseData.Data.Select(ToDomain).ToArray(),
             responseData.HasMore,
             responseData.TotalCount);
     }
@@ -133,6 +128,37 @@ public sealed class AsaasCustomerGateway(
         return ToDomain(responseData);
     }
 
+    public async Task UpdateSandboxAddressAsync(
+        string customerId,
+        CompanyRegistryAddress registryAddress,
+        CancellationToken cancellationToken)
+    {
+        var connectionOptions = asaasOptions.Value.GetConnection(AsaasEnvironment.Sandbox);
+        AsaasOperationPolicy.ValidateChargeCreation(
+            hostEnvironment,
+            AsaasEnvironment.Sandbox,
+            connectionOptions);
+        AsaasOperationPolicy.ConfigureHttpClient(httpClient, connectionOptions);
+
+        using var response = await httpClient.PostAsJsonAsync(
+            $"customers/{Uri.EscapeDataString(customerId)}",
+            new
+            {
+                address = registryAddress.Street,
+                addressNumber = registryAddress.Number,
+                complement = registryAddress.Complement,
+                province = registryAddress.Neighborhood,
+                postalCode = registryAddress.PostalCode,
+            },
+            cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var refusalReason = await AsaasErrorMessage.ReadAsync(response, cancellationToken);
+            throw new ExternalOperationNotAllowedException(
+                $"O Asaas Sandbox recusou a atualização do endereço do cliente: {refusalReason}");
+        }
+    }
+
     private async Task<AsaasCustomerListResponse> ListByEnvironmentAsync(
         AsaasEnvironment asaasEnvironment,
         string queryString,
@@ -166,7 +192,11 @@ public sealed class AsaasCustomerGateway(
             customer.Name,
             customer.CpfCnpj,
             customer.Email,
-            customer.AdditionalEmails);
+            customer.AdditionalEmails,
+            customer.Address,
+            customer.AddressNumber,
+            customer.Province,
+            customer.PostalCode);
     }
 
     private static string NormalizeTaxId(string? taxId)
@@ -184,5 +214,9 @@ public sealed class AsaasCustomerGateway(
         string Name,
         string? CpfCnpj,
         string? Email,
-        string? AdditionalEmails);
+        string? AdditionalEmails,
+        string? Address = null,
+        string? AddressNumber = null,
+        string? Province = null,
+        string? PostalCode = null);
 }

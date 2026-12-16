@@ -35,6 +35,19 @@ public sealed record CompanyAsaasSynchronizationResponse(
     bool CreatedNow,
     string Message);
 
+/// <summary>
+/// Resultado da conferência do endereço do tomador no Asaas Produção.
+/// Status: Complete, Incomplete, NotFound, Ambiguous ou Error.
+/// </summary>
+public sealed record CompanyInvoiceAddressCheckResponse(
+    string TaxId,
+    string DisplayName,
+    string Status,
+    string? CustomerId,
+    IReadOnlyCollection<string> MissingFields,
+    bool HasCatalogAddress,
+    string Message);
+
 public sealed record CompanyRegistryAddressResponse(
     string Street,
     string Number,

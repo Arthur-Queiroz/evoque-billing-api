@@ -159,6 +159,20 @@ public sealed class CompaniesController(
         return Ok(synchronization);
     }
 
+    /// <summary>
+    /// Confere se o cliente de Produção de cada empresa ativa tem o endereço
+    /// que a NFS-e exige. Somente leitura no Asaas; nada é gravado.
+    /// </summary>
+    [HttpGet("asaas/production-invoice-address-check")]
+    [ProducesResponseType<IReadOnlyCollection<CompanyInvoiceAddressCheckResponse>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyCollection<CompanyInvoiceAddressCheckResponse>>>
+        CheckProductionInvoiceAddressesAsync(CancellationToken cancellationToken)
+    {
+        var results = await companyAsaasSynchronizationService.CheckProductionInvoiceAddressesAsync(
+            cancellationToken);
+        return Ok(results);
+    }
+
     [HttpGet("{taxId}/members")]
     [ProducesResponseType<IReadOnlyCollection<CorporateMemberResponse>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyCollection<CorporateMemberResponse>>> ListMembersAsync(
